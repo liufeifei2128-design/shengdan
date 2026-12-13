@@ -1,0 +1,639 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>圣诞夜 · Christmas Eve</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#03060f;overflow:hidden}
+  #c{display:block;width:100vw;height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<script>
+(function(){
+'use strict';
+
+/* ============ 基础工具 ============ */
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+
+let W = 0, H = 0, DPR = 1;
+let groundY = 0, treeCX = 0, treeBaseY = 0, treeH = 0, treeW = 0;
+
+let stars = [], snow = [], lights = [], gifts = [];
+
+const TAU = Math.PI * 2;
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => v < a ? a : (v > b ? b : v);
+const smooth = t => t * t * (3 - 2 * t);                    // 平滑缓动
+const prog = (t, a, b) => clamp((t - a) / (b - a), 0, 1);    // 区间进度
+
+function hexA(hex, a){
+  const h = hex.replace('#','');
+  return 'rgba(' + parseInt(h.substr(0,2),16) + ',' +
+                  parseInt(h.substr(2,2),16) + ',' +
+                  parseInt(h.substr(4,2),16) + ',' + a + ')';
+}
+
+/* ============ 尺寸与场景构建 ============ */
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth;
+  H = window.innerHeight;
+  canvas.width  = Math.floor(W * DPR);
+  canvas.height = Math.floor(H * DPR);
+  canvas.style.width  = W + 'px';
+  canvas.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+
+  groundY   = H * 0.84;
+  treeH     = Math.min(H * 0.52, W * 0.72);
+  treeW     = treeH * 0.68;
+  treeCX    = W * 0.5;
+  treeBaseY = groundY + H * 0.035;
+
+  build();
+}
+
+function makeFlake(anywhere){
+  return {
+    x: Math.random() * W,
+    y: anywhere ? Math.random() * H : -20,
+    r: rand(0.7, 2.6),
+    vy: rand(18, 58),
+    vx: rand(-10, 10),
+    ph: Math.random() * TAU,
+    sw: rand(0.5, 1.6)
+  };
+}
+
+const LIGHT_COLORS = ['#ffd166','#ff6b6b','#4ecdc4','#f9f871','#a78bfa','#7ee787','#ff9f68'];
+
+function build(){
+  /* --- 星空 --- */
+  stars = [];
+  const nS = Math.round(W * H / 9000);
+  for (let i = 0; i < nS; i++){
+    stars.push({
+      x: Math.random() * W,
+      y: Math.random() * H * 0.78,
+      r: rand(0.4, 1.5),
+      ph: Math.random() * TAU,
+      sp: rand(0.6, 2.4)
+    });
+  }
+
+  /* --- 雪花 --- */
+  snow = [];
+  const nF = Math.round(W * H / 15000);
+  for (let i = 0; i < nF; i++) snow.push(makeFlake(true));
+
+  /* --- 树上的彩灯：沿锥面螺旋排布 --- */
+  lights = [];
+  const crownBase = treeBaseY - treeH * 0.03;
+  const crownH    = treeH * 0.9;
+  const nL = 70;
+  for (let i = 0; i < nL; i++){
+    const f = (i + rand(-0.4, 0.4)) / nL;
+    const y = crownBase - crownH * f * 0.95;
+    const halfW = (treeW / 2) * (1 - 0.78 * f);
+    const ang = f * Math.PI * 6.5 + Math.PI * 0.5;
+    lights.push({
+      x: treeCX + Math.cos(ang) * halfW * 0.82,
+      y: y,
+      col: LIGHT_COLORS[i % LIGHT_COLORS.length],
+      r: rand(1.6, 2.8),
+      ph: Math.random() * TAU,
+      sp: rand(1.6, 3.6)
+    });
+  }
+
+  /* --- 礼物 --- */
+  gifts = [
+    { dx: -treeW * 0.60, w: 36, h: 28, rot: -0.10, col: '#c0392b', ribbon: '#f1c40f', delay: 0.00 },
+    { dx:  treeW * 0.56, w: 30, h: 24, rot:  0.14, col: '#1e6f5c', ribbon: '#ffd166', delay: 0.22 },
+    { dx: -treeW * 0.34, w: 24, h: 20, rot:  0.06, col: '#7b3f9e', ribbon: '#e8f1fb', delay: 0.44 },
+    { dx:  treeW * 0.30, w: 40, h: 32, rot: -0.18, col: '#d35400', ribbon: '#fdfdfd', delay: 0.66 }
+  ];
+}
+
+/* ============ 绘制：背景 ============ */
+function drawMoon(T){
+  const mx = W * 0.84, my = H * 0.15;
+  const mr = Math.min(W, H) * 0.052;
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const glow = ctx.createRadialGradient(mx, my, mr * 0.4, mx, my, mr * 6);
+  glow.addColorStop(0,   'rgba(190,215,255,0.28)');
+  glow.addColorStop(0.35,'rgba(150,185,255,0.10)');
+  glow.addColorStop(1,   'rgba(120,160,255,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(mx, my, mr * 6, 0, TAU); ctx.fill();
+  ctx.restore();
+
+  // 月盘
+  ctx.fillStyle = '#eef4ff';
+  ctx.beginPath(); ctx.arc(mx, my, mr, 0, TAU); ctx.fill();
+
+  // 月海
+  ctx.fillStyle = 'rgba(190,205,235,0.55)';
+  ctx.beginPath(); ctx.arc(mx - mr * 0.28, my - mr * 0.20, mr * 0.26, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(mx + mr * 0.30, my + mr * 0.22, mr * 0.18, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(mx + mr * 0.05, my + mr * 0.45, mr * 0.12, 0, TAU); ctx.fill();
+}
+
+function drawStars(T){
+  const fade = smooth(prog(T, 0, 3));
+  if (fade <= 0) return;
+  ctx.fillStyle = '#ffffff';
+  for (let i = 0; i < stars.length; i++){
+    const s = stars[i];
+    const tw = 0.5 + 0.5 * Math.sin(T * s.sp + s.ph);
+    ctx.globalAlpha = fade * (0.20 + 0.80 * tw);
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, s.r * (0.75 + 0.5 * tw), 0, TAU);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawHills(){
+  // 远山剪影
+  ctx.fillStyle = '#0b1636';
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  ctx.lineTo(0, groundY - H * 0.055);
+  ctx.quadraticCurveTo(W * 0.20, groundY - H * 0.155, W * 0.44, groundY - H * 0.050);
+  ctx.quadraticCurveTo(W * 0.68, groundY + H * 0.035, W * 0.86, groundY - H * 0.095);
+  ctx.quadraticCurveTo(W * 0.95, groundY - H * 0.130, W, groundY - H * 0.070);
+  ctx.lineTo(W, H);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawGround(){
+  // 雪地
+  const sg = ctx.createLinearGradient(0, groundY - H * 0.10, 0, H);
+  sg.addColorStop(0.00, '#cfdff5');
+  sg.addColorStop(0.30, '#a9c0e0');
+  sg.addColorStop(1.00, '#4d6690');
+  ctx.fillStyle = sg;
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  ctx.lineTo(0, groundY + H * 0.012);
+  ctx.quadraticCurveTo(W * 0.16, groundY - H * 0.050, W * 0.40, groundY + H * 0.008);
+  ctx.quadraticCurveTo(W * 0.62, groundY + H * 0.048, W * 0.82, groundY - H * 0.020);
+  ctx.quadraticCurveTo(W * 0.93, groundY - H * 0.055, W, groundY - H * 0.012);
+  ctx.lineTo(W, H);
+  ctx.closePath();
+  ctx.fill();
+
+  // 月光在雪地上的反光
+  const mx = W * 0.84;
+  const lg = ctx.createRadialGradient(mx, groundY, 0, mx, groundY, W * 0.45);
+  lg.addColorStop(0, 'rgba(200,225,255,0.20)');
+  lg.addColorStop(1, 'rgba(200,225,255,0)');
+  ctx.fillStyle = lg;
+  ctx.fillRect(0, groundY - H * 0.12, W, H * 0.30);
+}
+
+/* ============ 绘制：圣诞树 ============ */
+function firPath(cx, topY, botY, halfW, seg){
+  ctx.beginPath();
+  ctx.moveTo(cx, topY);
+  for (let i = 1; i <= seg; i++){
+    const t = i / seg;
+    const y = topY + (botY - topY) * t;
+    const w = (i === seg) ? halfW : halfW * t * (i % 2 ? 0.85 : 1.0);
+    ctx.lineTo(cx - w, y);
+  }
+  ctx.lineTo(cx + halfW, botY);
+  for (let i = seg - 1; i >= 0; i--){
+    const t = i / seg;
+    const y = topY + (botY - topY) * t;
+    const w = (i === seg) ? halfW : halfW * t * (i % 2 ? 0.85 : 1.0);
+    ctx.lineTo(cx + w, y);
+  }
+  ctx.closePath();
+}
+
+function drawTree(T, grow, lightA){
+  const cx = treeCX;
+  const baseY = treeBaseY;
+  const crownH = treeH * 0.9;
+  const crownBase = baseY - treeH * 0.03;
+
+  ctx.save();
+  // 生长裁切
+  const gh = crownH * grow + treeH * 0.12;
+  ctx.beginPath();
+  ctx.rect(cx - treeW * 1.5, baseY - gh, treeW * 3, gh + H);
+  ctx.clip();
+
+  // 树干
+  const tw = Math.max(6, treeW * 0.11);
+  ctx.fillStyle = '#3a2416';
+  ctx.fillRect(cx - tw / 2, crownBase - 6, tw, treeH * 0.13 + 6);
+
+  // 层叠的树冠
+  const tiers = 6;
+  for (let i = 0; i < tiers; i++){
+    const f = i / (tiers - 1);
+    const botY  = crownBase - crownH * 0.72 * f;
+    const tierH = crownH * 0.36 * (1 - 0.32 * f);
+    const topY  = botY - tierH;
+    const halfW = (treeW / 2) * (1 - 0.78 * f);
+
+    const g = ctx.createLinearGradient(0, topY, 0, botY);
+    g.addColorStop(0, 'hsl(152, 55%, ' + (11 + f * 4) + '%)');
+    g.addColorStop(0.6, 'hsl(150, 50%, ' + (18 + f * 5) + '%)');
+    g.addColorStop(1, 'hsl(148, 45%, ' + (25 + f * 6) + '%)');
+    ctx.fillStyle = g;
+    firPath(cx, topY, botY, halfW, 7);
+    ctx.fill();
+  }
+
+  // 树上的积雪
+  ctx.fillStyle = 'rgba(232,242,255,0.55)';
+  for (let i = 0; i < tiers; i++){
+    const f = i / (tiers - 1);
+    const botY  = crownBase - crownH * 0.72 * f;
+    const tierH = crownH * 0.36 * (1 - 0.32 * f);
+    const halfW = (treeW / 2) * (1 - 0.78 * f);
+    ctx.beginPath();
+    ctx.ellipse(cx, botY - tierH * 0.02, halfW * 0.42, tierH * 0.06, 0, 0, TAU);
+    ctx.fill();
+  }
+
+  ctx.restore();
+
+  /* --- 彩灯 --- */
+  if (lightA > 0.001){
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < lights.length; i++){
+      const L = lights[i];
+      if (L.y > baseY - crownH * grow - 4) continue;
+      const tw2 = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(T * L.sp + L.ph));
+      ctx.fillStyle = hexA(L.col, 0.10 * tw2 * lightA);
+      ctx.beginPath(); ctx.arc(L.x, L.y, L.r * 6.0, 0, TAU); ctx.fill();
+      ctx.fillStyle = hexA(L.col, 0.22 * tw2 * lightA);
+      ctx.beginPath(); ctx.arc(L.x, L.y, L.r * 2.4, 0, TAU); ctx.fill();
+      ctx.fillStyle = hexA(L.col, 0.95 * tw2 * lightA);
+      ctx.beginPath(); ctx.arc(L.x, L.y, L.r * 0.85, 0, TAU); ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
+function drawTreeStar(T, p){
+  if (p <= 0.001) return;
+  const x = treeCX;
+  const y = treeBaseY - treeH * 0.955;
+  const r = Math.max(9, treeH * 0.045) * smooth(p);
+  const pulse = 0.85 + 0.15 * Math.sin(T * 2.4);
+
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(Math.sin(T * 0.7) * 0.13);
+
+  ctx.globalCompositeOperation = 'lighter';
+  const glow = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 5);
+  glow.addColorStop(0,   'rgba(255,235,160,' + (0.85 * p) + ')');
+  glow.addColorStop(0.30,'rgba(255,205,90,'  + (0.30 * p) + ')');
+  glow.addColorStop(1,   'rgba(255,190,60,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(0, 0, r * 5, 0, TAU); ctx.fill();
+  ctx.globalCompositeOperation = 'source-over';
+
+  ctx.fillStyle = '#fff6c9';
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++){
+    const ang = -Math.PI / 2 + i * Math.PI / 5;
+    const rad = (i % 2 === 0 ? r : r * 0.42) * pulse;
+    const px = Math.cos(ang) * rad;
+    const py = Math.sin(ang) * rad;
+    if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+/* ============ 绘制：礼物 ============ */
+function drawGifts(T){
+  for (let i = 0; i < gifts.length; i++){
+    const g = gifts[i];
+    const p = smooth(prog(T, 9.2 + g.delay, 10.3 + g.delay));
+    if (p <= 0.001) continue;
+
+    const x = treeCX + g.dx;
+    const y = treeBaseY + 10;
+
+    ctx.save();
+    ctx.globalAlpha = p;
+    ctx.translate(x, y);
+    ctx.rotate(g.rot);
+    const sc = 0.6 + 0.4 * p;
+    ctx.scale(sc, sc);
+
+    // 影子
+    ctx.fillStyle = 'rgba(12,24,52,0.30)';
+    ctx.beginPath();
+    ctx.ellipse(2, 3, g.w * 0.55, g.h * 0.16, 0, 0, TAU);
+    ctx.fill();
+
+    // 盒身
+    ctx.fillStyle = g.col;
+    ctx.fillRect(-g.w / 2, -g.h, g.w, g.h);
+    // 顶面高光
+    ctx.fillStyle = 'rgba(255,255,255,0.18)';
+    ctx.fillRect(-g.w / 2, -g.h, g.w, g.h * 0.32);
+
+    // 缎带
+    ctx.fillStyle = g.ribbon;
+    ctx.fillRect(-g.w * 0.075, -g.h, g.w * 0.15, g.h);
+    ctx.fillRect(-g.w / 2, -g.h * 0.58, g.w, g.h * 0.13);
+
+    ctx.restore();
+  }
+}
+
+/* ============ 绘制：雪 ============ */
+function drawSnow(T, dt){
+  ctx.fillStyle = '#ffffff';
+  for (let i = 0; i < snow.length; i++){
+    const f = snow[i];
+    f.y += f.vy * dt;
+    f.x += (Math.sin(T * f.sw + f.ph) * 14 + f.vx) * dt;
+
+    if (f.y > H + 12){ f.y = -12; f.x = Math.random() * W; }
+    if (f.x < -25) f.x = W + 25;
+    if (f.x > W + 25) f.x = -25;
+
+    ctx.globalAlpha = 0.45 + 0.40 * Math.sin(T * 2.2 + f.ph);
+    ctx.beginPath();
+    ctx.arc(f.x, f.y, f.r, 0, TAU);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ============ 绘制：圣诞老人与驯鹿 ============ */
+function drawReindeer(x, y, sc, T){
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(sc, sc);
+
+  const leg = Math.sin(T * 9) * 3.2;
+  const DARK = '#1d1330';
+
+  // 腿
+  ctx.strokeStyle = DARK;
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-4, 4);  ctx.lineTo(-4 + leg, 16);
+  ctx.moveTo( 5, 4);  ctx.lineTo( 5 - leg, 16);
+  ctx.moveTo(-1, 5);  ctx.lineTo(-1 - leg * 0.6, 16);
+  ctx.stroke();
+
+  // 身体
+  ctx.fillStyle = DARK;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 13, 7.5, 0, 0, TAU);
+  ctx.fill();
+
+  // 脖子
+  ctx.beginPath();
+  ctx.moveTo(8, -5);
+  ctx.lineTo(17, -18);
+  ctx.lineTo(23, -15);
+  ctx.lineTo(14, -2);
+  ctx.closePath();
+  ctx.fill();
+
+  // 头
+  ctx.beginPath();
+  ctx.ellipse(22, -19, 6.5, 4.2, 0.35, 0, TAU);
+  ctx.fill();
+
+  // 鹿角
+  ctx.strokeStyle = DARK;
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(22, -22); ctx.lineTo(26, -31); ctx.lineTo(31, -34);
+  ctx.moveTo(26, -31); ctx.lineTo(24, -36);
+  ctx.moveTo(23, -25); ctx.lineTo(29, -27);
+  ctx.stroke();
+
+  // 鲁道夫的红鼻子
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  const ng = ctx.createRadialGradient(28, -18, 0, 28, -18, 7);
+  ng.addColorStop(0, 'rgba(255,90,90,0.95)');
+  ng.addColorStop(1, 'rgba(255,60,60,0)');
+  ctx.fillStyle = ng;
+  ctx.beginPath(); ctx.arc(28, -18, 7, 0, TAU); ctx.fill();
+  ctx.restore();
+  ctx.fillStyle = '#ff5a5a';
+  ctx.beginPath(); ctx.arc(28, -18, 1.9, 0, TAU); ctx.fill();
+
+  ctx.restore();
+}
+
+function drawSanta(T, sp){
+  const fade = clamp(Math.min(sp, 1 - sp) * 9, 0, 1);
+  if (fade <= 0.001) return;
+
+  const x = -0.30 * W + sp * 1.60 * W;
+  const y = H * 0.30 - Math.sin(sp * Math.PI) * H * 0.075 + Math.sin(T * 3) * 4;
+  const s = Math.min(W, H) * 0.0013;
+
+  /* --- 魔法尾迹 --- */
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (let k = 1; k <= 16; k++){
+    const s2 = sp - k * 0.011;
+    if (s2 < 0) continue;
+    const px = -0.30 * W + s2 * 1.60 * W;
+    const py = H * 0.30 - Math.sin(s2 * Math.PI) * H * 0.075 + Math.sin(T * 3) * 4 + (k % 3 - 1) * 4;
+    const a = (1 - k / 16) * 0.55 * fade;
+    ctx.fillStyle = 'rgba(255,222,150,' + a + ')';
+    ctx.beginPath();
+    ctx.arc(px, py - 6, 2.6 * (1 - k / 16) + 0.6, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.save();
+  ctx.globalAlpha = fade;
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  ctx.rotate(Math.sin(T * 1.6) * 0.035);
+
+  // 驯鹿（两头）
+  drawReindeer(-54,  Math.sin(T * 7) * 1.6, 0.92, T);
+  drawReindeer(-99, -Math.sin(T * 7) * 1.6, 0.92, T + 0.8);
+
+  // 雪橇滑板
+  ctx.strokeStyle = '#241640';
+  ctx.lineWidth = 3.2;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-30, 8);
+  ctx.quadraticCurveTo(-37, 2, -26, 1);
+  ctx.lineTo(18, 1);
+  ctx.quadraticCurveTo(34, 1, 38, -9);
+  ctx.stroke();
+
+  // 雪橇车身
+  ctx.fillStyle = '#2c1a4a';
+  ctx.beginPath();
+  ctx.moveTo(-24, 0);
+  ctx.lineTo(-24, -17);
+  ctx.quadraticCurveTo(-10, -25, 8, -18);
+  ctx.lineTo(18, -12);
+  ctx.lineTo(18, 0);
+  ctx.closePath();
+  ctx.fill();
+
+  // 雪橇金边
+  ctx.strokeStyle = '#e8b84b';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // 圣诞老人
+  ctx.fillStyle = '#b8352c';
+  ctx.beginPath(); ctx.ellipse(0, -22, 7.5, 8, 0, 0, TAU); ctx.fill();
+
+  ctx.fillStyle = '#f6d8c0';
+  ctx.beginPath(); ctx.arc(7, -28, 4.2, 0, TAU); ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(8, -25, 3.6, 0, TAU); ctx.fill();
+
+  ctx.fillStyle = '#b8352c';
+  ctx.beginPath();
+  ctx.moveTo(2, -31);
+  ctx.quadraticCurveTo(9, -40, 16, -33);
+  ctx.lineTo(10, -29);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(15.5, -32.5, 2.1, 0, TAU); ctx.fill();
+
+  ctx.restore();
+}
+
+/* ============ 绘制：结尾字幕 ============ */
+function drawTitle(T){
+  const p = smooth(prog(T, 12.8, 15.5));
+  if (p <= 0.001) return;
+
+  const fs = Math.min(W * 0.062, 58);
+  const y  = H * 0.115;
+
+  ctx.save();
+  ctx.globalAlpha = p;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+
+  ctx.shadowColor = 'rgba(255,205,110,0.85)';
+  ctx.shadowBlur = 34;
+
+  const g = ctx.createLinearGradient(0, y - fs, 0, y + fs);
+  g.addColorStop(0, '#fffbe6');
+  g.addColorStop(0.55, '#ffdd8a');
+  g.addColorStop(1, '#ffb84d');
+  ctx.fillStyle = g;
+  ctx.font = '600 ' + fs + 'px Georgia, "Times New Roman", "Songti SC", serif';
+  ctx.fillText('Merry Christmas', W / 2, y);
+
+  ctx.shadowBlur = 16;
+  ctx.shadowColor = 'rgba(255,220,150,0.6)';
+  ctx.fillStyle = 'rgba(255,240,205,' + (0.75 * p) + ')';
+  ctx.font = '400 ' + (fs * 0.34) + 'px Georgia, "Songti SC", serif';
+  ctx.fillText('· 圣 诞 快 乐 ·', W / 2, y + fs * 0.92);
+
+  ctx.restore();
+}
+
+/* ============ 主渲染 ============ */
+function draw(T, dt){
+  /* --- 夜空 --- */
+  const sky = ctx.createLinearGradient(0, 0, 0, H);
+  sky.addColorStop(0.00, '#03060f');
+  sky.addColorStop(0.35, '#081029');
+  sky.addColorStop(0.68, '#0f1c40');
+  sky.addColorStop(1.00, '#1b2c58');
+  ctx.fillStyle = sky;
+  ctx.fillRect(0, 0, W, H);
+
+  drawMoon(T);
+  drawStars(T);
+  drawHills();
+  drawGround();
+
+  /* --- 树影 --- */
+  const sh = ctx.createRadialGradient(treeCX, treeBaseY, 0, treeCX, treeBaseY, treeW * 0.95);
+  sh.addColorStop(0, 'rgba(10,20,50,0.55)');
+  sh.addColorStop(1, 'rgba(10,20,50,0)');
+  ctx.fillStyle = sh;
+  ctx.beginPath();
+  ctx.ellipse(treeCX, treeBaseY + 6, treeW * 0.95, treeH * 0.075, 0, 0, TAU);
+  ctx.fill();
+
+  /* --- 圣诞树 --- */
+  const grow   = smooth(prog(T, 2.0, 8.5));
+  const lightA = smooth(prog(T, 7.0, 9.6));
+  if (grow > 0.001) drawTree(T, grow, lightA);
+  drawTreeStar(T, smooth(prog(T, 8.6, 9.8)));
+
+  /* --- 礼物 --- */
+  drawGifts(T);
+
+  /* --- 雪 --- */
+  drawSnow(T, dt);
+
+  /* --- 圣诞老人 --- */
+  if (T > 11){
+    const cyc = (T - 11) % 20;
+    if (cyc < 8) drawSanta(T, cyc / 8);
+  }
+
+  /* --- 字幕 --- */
+  drawTitle(T);
+
+  /* --- 开场淡入 --- */
+  const intro = smooth(prog(T, 0, 1.6));
+  if (intro < 1){
+    ctx.fillStyle = 'rgba(0,0,0,' + (1 - intro) + ')';
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+/* ============ 启动 ============ */
+let prev = 0, t0 = 0;
+
+function loop(now){
+  requestAnimationFrame(loop);
+  if (!t0){ t0 = now; prev = now; }
+  let dt = (now - prev) / 1000;
+  prev = now;
+  if (dt > 0.1) dt = 0.1;
+  draw((now - t0) / 1000, dt);
+}
+
+window.addEventListener('resize', resize);
+resize();
+requestAnimationFrame(loop);
+
+})();
+</script>
+</body>
+</html>
